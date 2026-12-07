@@ -27,9 +27,39 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $email = htmlspecialchars(trim($_POST['email'] ?? ''));
     $phone = htmlspecialchars(trim($_POST['phone'] ?? ''));
     $userMessage = htmlspecialchars(trim($_POST['message'] ?? ''));
-    
-    // Basic validation
-    if (empty($name) || empty($email) || empty($userMessage)) {
+
+    // --- Spam protection ---
+    // Honeypot: a field hidden from real visitors that only bots fill in.
+    $honeypot = trim($_POST['website'] ?? '');
+    // Time trap: a form filled in under 4 seconds was not filled in by a human.
+    $formTime = (int) ($_POST['form_time'] ?? 0);
+    $elapsed = time() - $formTime;
+    $clientIp = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+
+    $isSpam = false;
+    if ($honeypot !== '') {
+        $isSpam = true;
+    } elseif ($formTime <= 0 || $elapsed < 4) {
+        $isSpam = true;
+    } elseif (preg_match('/https?:\/\/|www\.[a-z0-9-]+\.[a-z]{2,}/i', $userMessage)) {
+        // Genuine enquiries don't need to include links; spam almost always does.
+        $isSpam = true;
+    } else {
+        // Throttle repeat submissions from the same IP address.
+        $throttleFile = sys_get_temp_dir() . '/arishte_contact_' . md5($clientIp) . '.txt';
+        $lastSubmit = @file_get_contents($throttleFile);
+        if ($lastSubmit !== false && (time() - (int) $lastSubmit) < 30) {
+            $isSpam = true;
+        } else {
+            @file_put_contents($throttleFile, (string) time());
+        }
+    }
+
+    if ($isSpam) {
+        // Pretend success so bots don't learn to adapt; no email is sent.
+        $message = "Thank you for your message! We'll get back to you soon.";
+        $messageType = "success";
+    } elseif (empty($name) || empty($email) || empty($userMessage)) {
         $message = "Please fill in all required fields.";
         $messageType = "error";
     } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -1251,6 +1281,10 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             <div id="formMessage" class="form-message" style="display: none;"></div>
             
             <form id="contactForm" method="post" action="">
+                <input type="text" name="website" value="" autocomplete="off" tabindex="-1"
+                       aria-hidden="true"
+                       style="position:absolute;left:-9999px;top:-9999px;height:0;width:0;opacity:0;">
+                <input type="hidden" name="form_time" value="<?php echo time(); ?>">
                 <div class="form-group">
                     <label>Full Name *</label>
                     <input type="text" name="name" placeholder="Full name" required>
